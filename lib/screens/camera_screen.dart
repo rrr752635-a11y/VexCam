@@ -5,6 +5,8 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import '../config.dart';
+import 'package:permission_handler/permission_handler.dart';
+
 import '../services/photo_store.dart';
 import 'gallery_screen.dart';
 
@@ -48,6 +50,8 @@ class _CameraScreenState extends State<CameraScreen>
 
   int _countdown = 0;
   bool _busy = false, _live = false, _recording = false;
+  String? _error;
+  int _processing = 0;
   File? _lastPhoto;
   Offset? _focusPoint;
   Timer? _focusTimer;
@@ -107,14 +111,23 @@ class _CameraScreenState extends State<CameraScreen>
       };
 
   Future<void> _init() async {
+    if (mounted && _error != null) setState(() => _error = null);
+    final cam = await Permission.camera.request();
+    if (!cam.isGranted) {
+      if (mounted) {
+        setState(() => _error =
+            'Izin kamera belum diberikan. Izinkan di pengaturan HP, lalu tekan Coba lagi.');
+      }
+      return;
+    }
     try {
       _cameras = await availableCameras();
     } catch (e) {
-      _toast('Gagal mengambil daftar kamera: $e');
+      if (mounted) setState(() => _error = 'Gagal membaca kamera: $e');
       return;
     }
     if (_cameras.isEmpty) {
-      _toast('Kamera tidak ditemukan');
+      if (mounted) setState(() => _error = 'Kamera tidak ditemukan');
       return;
     }
     await _startCamera(_camIndex);
@@ -126,34 +139,56 @@ class _CameraScreenState extends State<CameraScreen>
     await old?.dispose();
 
     final isVideo = _mode == CamMode.video;
-    final c = CameraController(
-      _cameras[index],
-      isVideo ? _videoPreset : ResolutionPreset.max,
-      enableAudio: isVideo,
-      imageFormatGroup: ImageFormatGroup.jpeg,
-    );
+    final presets = isVideo
+        ? [_videoPreset, ResolutionPreset.high]
+        : [ResolutionPreset.ultraHigh, ResolutionPreset.veryHigh, ResolutionPreset.high];
+
+    CameraController? c;
+    Object? lastError;
+    for (final preset in presets) {
+      final ctrl = CameraController(
+        _cameras[index],
+        preset,
+        enableAudio: isVideo,
+        imageFormatGroup: ImageFormatGroup.jpeg,
+      );
+      try {
+        await ctrl.initialize();
+        c = ctrl;
+        break;
+      } catch (e) {
+        lastError = e;
+        await ctrl.dispose();
+      }
+    }
+
+    final ready = c;
+    if (ready == null) {
+      if (mounted) setState(() => _error = 'Gagal membuka kamera: $lastError');
+      return;
+    }
     try {
-      await c.initialize();
-      _minZoom = await c.getMinZoomLevel();
-      _maxZoom = await c.getMaxZoomLevel();
+      _minZoom = await ready.getMinZoomLevel();
+      _maxZoom = await ready.getMaxZoomLevel();
       _zoom = _minZoom;
       _baseZoom = _minZoom;
-      try {
-        await c.setFlashMode(_flash);
-      } catch (_) {}
-    } catch (e) {
-      _toast('Gagal membuka kamera: $e');
-      return;
-    }
+      await ready.setFlashMode(_flash);
+    } catch (_) {}
+
     if (!mounted) {
-      c.dispose();
+      ready.dispose();
       return;
     }
-    setState(() => _controller = c);
+    setState(() {
+      _controller = ready;
+      _error = null;
+    });
   }
 
-  void _setMode(CamMode m) {
+  Future<void> _setMode(CamMode m) async {
     if (_recording || _mode == m) return;
+    if (m == CamMode.video) await Permission.microphone.request();
+    if (!mounted) return;
     setState(() => _mode = m);
     _startCamera(_camIndex);
   }
@@ -185,8 +220,20 @@ class _CameraScreenState extends State<CameraScreen>
     _shutter.forward(from: 0);
     try {
       final raw = await c.takePicture();
+      // Proses foto di belakang layar supaya shutter cepat siap lagi
+      unawaited(_finishPhoto(raw.path));
+    } catch (e) {
+      _toast('Gagal ambil foto: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _finishPhoto(String rawPath) async {
+    if (mounted) setState(() => _processing++);
+    try {
       final file = await PhotoStore.savePhoto(
-        raw.path,
+        rawPath,
         quality: _quality,
         filter: _filter,
         watermark: _watermark,
@@ -194,9 +241,9 @@ class _CameraScreenState extends State<CameraScreen>
       );
       if (mounted) setState(() => _lastPhoto = file);
     } catch (e) {
-      _toast('Gagal ambil foto: $e');
+      _toast('Gagal simpan foto: $e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _processing--);
     }
   }
 
@@ -386,9 +433,26 @@ class _CameraScreenState extends State<CameraScreen>
   Widget build(BuildContext context) {
     final c = _controller;
     if (c == null || !c.value.isInitialized) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(
+          child: _error == null
+              ? const CircularProgressIndicator()
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _init,
+                        child: const Text('Coba lagi'),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
       );
     }
 
@@ -487,6 +551,13 @@ class _CameraScreenState extends State<CameraScreen>
                                 fontWeight: FontWeight.bold)),
                       ),
                     const Spacer(),
+                    if (_processing > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Text('Memproses $_processing',
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 12)),
+                      ),
                     Text('${_zoom.toStringAsFixed(1)}x',
                         style: const TextStyle(color: Colors.white70)),
                     IconButton(
