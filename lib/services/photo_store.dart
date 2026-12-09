@@ -48,7 +48,10 @@ Uint8List _processImage(Map<String, dynamic> a) {
   if (filter == PhotoFilter.bw) {
     im = img.grayscale(im);
   } else if (filter == PhotoFilter.hangat) {
-    im = img.adjustColor(im, red: 1.1, blue: 0.9);
+    for (final px in im) {
+      px.r = (px.r * 1.1).clamp(0, 255);
+      px.b = (px.b * 0.9).clamp(0, 255);
+    }
   }
 
   if (a['watermark'] as bool) {
