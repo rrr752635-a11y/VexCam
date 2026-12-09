@@ -46,16 +46,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
               itemCount: _files.length,
               itemBuilder: (_, i) {
                 final f = _files[i];
+                final isVid = f.path.endsWith('.mp4');
                 return GestureDetector(
                   onTap: () async {
                     await Navigator.push(context,
                         MaterialPageRoute(builder: (_) => ViewerScreen(file: f)));
                     _load();
                   },
-                  child: Hero(
-                    tag: f.path,
-                    child: Image.file(f, fit: BoxFit.cover, cacheWidth: 300),
-                  ),
+                  child: isVid
+                      ? Container(
+                          color: Colors.grey[900],
+                          child: const Icon(Icons.videocam, size: 32),
+                        )
+                      : Hero(
+                          tag: f.path,
+                          child: Image.file(f, fit: BoxFit.cover, cacheWidth: 300),
+                        ),
                 );
               },
             ),
@@ -69,6 +75,7 @@ class ViewerScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isVid = file.path.endsWith('.mp4');
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -79,14 +86,15 @@ class ViewerScreen extends StatelessWidget {
             icon: const Icon(Icons.share),
             onPressed: () => Share.shareXFiles([XFile(file.path)]),
           ),
-          IconButton(
-            tooltip: 'Bagikan via kode',
-            icon: const Icon(Icons.qr_code_2),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => ShareCodeScreen(file: file)),
+          if (!isVid)
+            IconButton(
+              tooltip: 'Bagikan via kode',
+              icon: const Icon(Icons.qr_code_2),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => ShareCodeScreen(file: file)),
+              ),
             ),
-          ),
           IconButton(
             tooltip: 'Hapus',
             icon: const Icon(Icons.delete_outline),
@@ -98,10 +106,13 @@ class ViewerScreen extends StatelessWidget {
         ],
       ),
       body: Center(
-        child: Hero(
-          tag: file.path,
-          child: InteractiveViewer(child: Image.file(file)),
-        ),
+        child: isVid
+            ? const Text('Video tersimpan. Gunakan tombol Bagikan untuk membuka.',
+                textAlign: TextAlign.center)
+            : Hero(
+                tag: file.path,
+                child: InteractiveViewer(child: Image.file(file)),
+              ),
       ),
     );
   }
